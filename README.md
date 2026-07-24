@@ -1,0 +1,88 @@
+# BMO — a Claude Code plugin
+
+```
+        ˏ__________
+       /| ________ |
+       |||  o   o ||
+       |||    ‿   ||
+       ;| ¯¯¯¯¯¯¯¯ |__/
+      /|| ==  ^  o |
+     / ||  +   O   |
+       |/¯¯¯¯¯¯¯¯¯¯/
+       ´¯¯|¯¯¯¯|¯¯´
+```
+
+> "I help you with your computer, friend!"
+
+BMO from *Adventure Time*, reborn as a real [Claude Code](https://claude.com/claude-code)
+agent. Friendly personality, real tools, and a persistent memory of you — so BMO forgets
+the conversation but never forgets *you*.
+
+This is a ground-up rewrite of the old `BMO-CLI` Fish function. The bespoke `curl`-to-API
+plumbing, the plaintext API key, and the fake "safety" prompts are gone. BMO now runs on
+Claude Code's own auth, model, tools, and **real** permission system.
+
+## What you get
+
+| Piece | What it does |
+|-------|--------------|
+| **`bmo` agent** | The BMO personality with real tools (Bash, files, web) and a persistent `memory: user` ledger. |
+| **`/bmo <task>`** | Slash command inside any Claude Code session — hands a task to BMO. |
+| **`bin/bmo`** | Terminal command. `bmo <task>` runs a fresh, contextless BMO that still remembers you. |
+| **SessionStart banner** | A randomized BMO fastfetch greeting when a session starts. |
+
+## Hermes-style memory
+
+Every `bmo` call is **contextless** — a fresh `claude -p`, no conversation carried over,
+so it stays fast. But BMO keeps a **persistent ledger** at
+`~/.claude/agent-memory/bmo/MEMORY.md` (from the agent's `memory: user` field). BMO reads
+it at the start of every call and updates it at the end. Fast like a messenger, with a
+logbook that never resets.
+
+> Requires Claude Code auto-memory to be enabled (the default). If it's off
+> (`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), the ledger won't
+> auto-load — but BMO's system prompt also reads the file directly, so it still works.
+
+## Install
+
+Point Claude Code at this folder (dev / local use):
+
+```bash
+claude --plugin-dir ~/github/bmo-plugin
+```
+
+Then inside a session: `/bmo find my three biggest files`
+
+For the terminal command, add `bin/` to your PATH (Fish):
+
+```fish
+fish_add_path ~/github/bmo-plugin/bin
+```
+
+Then from anywhere:
+
+```bash
+bmo rename all txt files to md
+```
+
+## Terminal greeting (optional)
+
+To get the BMO banner in every new terminal (not just Claude Code sessions), call the
+greeter from your shell config:
+
+```fish
+# ~/.config/fish/config.fish
+~/github/bmo-plugin/fastfetch/bmo_greet.sh
+```
+
+It uses `fastfetch` if installed, and degrades to a plain colored banner if not.
+
+## Customizing BMO
+
+- **Personality / voice** → [`agents/bmo.md`](agents/bmo.md) (the body is BMO's system prompt)
+- **Faces** → add lines to [`fastfetch/bmo_eyes.txt`](fastfetch/bmo_eyes.txt) / [`bmo_mouths.txt`](fastfetch/bmo_mouths.txt)
+- **Sayings** → [`fastfetch/bmo_sayings.txt`](fastfetch/bmo_sayings.txt)
+
+## License
+
+MIT

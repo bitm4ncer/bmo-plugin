@@ -1,0 +1,4 @@
+# Local test artifacts
+*.tmp
+BMO_log_*.md
+.DS_Store

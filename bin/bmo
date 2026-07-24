@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# bmo — talk to BMO from your terminal.
+#
+# Each call is CONTEXTLESS (a fresh `claude -p`, no session carried over) but BMO
+# keeps a PERSISTENT memory ledger (agent `memory: user`, stored under
+# ~/.claude/agent-memory/bmo/). So BMO forgets the conversation but remembers you.
+#
+#   bmo rename all txt files to md      # one-shot task, prints and exits
+#   bmo                                 # no args → interactive BMO session
+
+set -euo pipefail
+
+# Resolve the plugin root from this script's location (bin/ is one level down).
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if ! command -v claude >/dev/null 2>&1; then
+  echo "[X ꞈ X] BMO: I need Claude Code to think! Install it first, friend." >&2
+  exit 1
+fi
+
+if [ "$#" -eq 0 ]; then
+  # Interactive BMO.
+  exec claude --plugin-dir "$PLUGIN_ROOT" --agent bmo
+else
+  # Contextless one-shot. Memory still persists via the agent's ledger.
+  exec claude --plugin-dir "$PLUGIN_ROOT" --agent bmo -p "$*"
+fi
