@@ -35,13 +35,14 @@ Claude Code's own auth, model, tools, and **real** permission system.
 
 Every `bmo` call is **contextless** — a fresh `claude -p`, no conversation carried over,
 so it stays fast. But BMO keeps a **persistent ledger** at
-`~/.claude/agent-memory/bmo/MEMORY.md` (from the agent's `memory: user` field). BMO reads
-it at the start of every call and updates it at the end. Fast like a messenger, with a
-logbook that never resets.
+`~/.claude/agent-memory/bmo-bmo/` (from the agent's `memory: user` field). Claude Code
+injects the ledger index at the start of every call and gives BMO tools to update it at
+the end. Fast like a messenger, with a logbook that never resets.
 
 > Requires Claude Code auto-memory to be enabled (the default). If it's off
-> (`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), the ledger won't
-> auto-load — but BMO's system prompt also reads the file directly, so it still works.
+> (`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), the `memory` field
+> has no effect. Verified working in headless `-p` mode: a fresh, contextless call
+> recalls facts written by an earlier one.
 
 ## Install
 
