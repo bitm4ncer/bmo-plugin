@@ -17,6 +17,16 @@ SAYINGS_FILE="$FF_DIR/bmo_sayings.txt"
 EYES=$(shuf -n 1 "$EYES_FILE")
 MOUTH=$(shuf -n 1 "$MOUTHS_FILE")
 
+# --- Compact mode: one-line face + saying, no logo (for narrow windows) --------
+if [ "${1:-}" = "--compact" ]; then
+  LEYE=$(printf '%s' "$EYES" | awk '{print $1}')
+  REYE=$(printf '%s' "$EYES" | awk '{print $NF}')
+  MOUTH_T=$(printf '%s' "$MOUTH" | tr -d ' ')
+  SAYING=$(shuf -n 1 "$SAYINGS_FILE")
+  printf '\x1b[1;36m[%s %s %s]\x1b[0m \x1b[1;32m%s\x1b[0m\n' "$LEYE" "$MOUTH_T" "$REYE" "$SAYING"
+  exit 0
+fi
+
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 ASCII_FILE="$TMP_DIR/ascii.txt"
