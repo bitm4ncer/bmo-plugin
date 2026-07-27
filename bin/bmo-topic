@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""bmo-topic — say what this window is working on.
+
+    bmo-topic "Reddit-Feedback zu radiodock auswerten"   set it
+    bmo-topic                                            show it
+    bmo-topic --clear                                    back to the session title
+
+The pinned line in the status bar normally shows Claude Code's own session
+title. That title is generated once, early, and then never changes — measured:
+one session emitted it 109 times, always the same string, while the work moved
+through eight unrelated features. So a long session ends up labelled with
+whatever it happened to start with.
+
+This overrides it. The window is identified by CLAUDE_CODE_SESSION_ID, which is
+present in the environment of every command Claude Code runs, so several windows
+each keep their own topic without interfering.
+
+Set it when the *subject* changes, not when the next step starts. A useful test:
+would this need a new heading in a written report? Then it is a new topic.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+
+def topic_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "bmo" / "topics"
+
+
+def topic_file(session_id):
+    return topic_dir() / f"{session_id}.json"
+
+
+def prune(keep_days=7):
+    """Windows close without warning, so old topic files would pile up."""
+    cutoff = time.time() - keep_days * 86400
+    try:
+        for path in topic_dir().glob("*.json"):
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+    except OSError:
+        pass
+
+
+def main(argv):
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session_id:
+        print("kein CLAUDE_CODE_SESSION_ID — läuft das hier innerhalb von Claude Code?")
+        return 1
+
+    path = topic_file(session_id)
+
+    if argv and argv[0] in ("--clear", "-c"):
+        try:
+            path.unlink()
+            print("Thema gelöscht — die Statuszeile zeigt wieder den Sitzungstitel")
+        except FileNotFoundError:
+            print("kein eigenes Thema gesetzt")
+        except OSError as exc:
+            print(f"konnte es nicht löschen: {exc}")
+            return 1
+        return 0
+
+    if not argv:
+        try:
+            print(json.loads(path.read_text(encoding="utf-8")).get("topic", ""))
+        except Exception:
+            print("(kein eigenes Thema gesetzt — die Statuszeile zeigt den Sitzungstitel)")
+        return 0
+
+    topic = " ".join(" ".join(argv).split())
+    if not topic:
+        print("leeres Thema — nimm --clear, wenn du es zurücksetzen willst")
+        return 1
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({
+            "topic": topic,
+            "set_at": int(time.time()),
+        }), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        print(f"konnte das Thema nicht schreiben: {exc}")
+        return 1
+
+    prune()
+    print(f"▸ {topic}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

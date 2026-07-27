@@ -116,17 +116,40 @@ TOPIC_CHARS = 96
 def topic_of(payload):
     """The one-line 'what is this window working on'.
 
-    `session_name` is the custom name from `--name` / `/rename` if there is one,
-    otherwise Claude Code's own AI-generated session title — which is exactly the
-    running topic. It is absent early on, before a title has been generated.
+    Two sources, in order:
+
+    1. A topic BMO set for this session with `bmo-topic`. This wins, because
+       Claude Code's session title is generated once and then never changes —
+       measured: 109 title records in one session, always the same string, while
+       the work moved through eight unrelated features.
+    2. `session_name` — the name from `--name` / `/rename` if there is one,
+       otherwise that AI-generated title. Right at the start, wrong later.
     """
+    session_id = payload.get("session_id")
+    if session_id:
+        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        try:
+            data = json.loads(
+                (Path(base) / "bmo" / "topics" / f"{session_id}.json")
+                .read_text(encoding="utf-8")
+            )
+            explicit = data.get("topic")
+            if isinstance(explicit, str) and explicit.strip():
+                return _fit(explicit)
+        except Exception:
+            pass
+
     name = payload.get("session_name")
     if isinstance(name, str) and name.strip():
-        topic = " ".join(name.split())
-        if len(topic) > TOPIC_CHARS:
-            topic = topic[: TOPIC_CHARS - 1] + "…"
-        return topic
+        return _fit(name)
     return None
+
+
+def _fit(text):
+    topic = " ".join(text.split())
+    if len(topic) > TOPIC_CHARS:
+        topic = topic[: TOPIC_CHARS - 1] + "…"
+    return topic
 
 
 def render(payload):

@@ -113,6 +113,29 @@ line=$(printf '%s' "$LONG" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | ta
 check "long title is truncated" "$([ ${#line} -lt 110 ] && echo yes || echo no)" "yes"
 check "truncation is marked"    "$(printf '%s' "$line" | grep -c '…')" "1"
 
+
+# --- an explicit topic overrides the frozen session title --------------------
+export XDG_CACHE_HOME="$TMP/cache"
+SID="test-session-1234"
+mkdir -p "$XDG_CACHE_HOME/bmo/topics"
+printf '{"topic":"Reddit-Feedback auswerten","set_at":1}' > "$XDG_CACHE_HOME/bmo/topics/$SID.json"
+
+WITHBOTH=$(python3 -c "import json;print(json.dumps({'model':{'display_name':'Opus 5'},'session_id':'$SID','session_name':'Alter Titel von ganz frueher','rate_limits':{'five_hour':{'used_percentage':5,'resets_at':9999999999}}}))")
+line=$(printf '%s' "$WITHBOTH" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -1)
+check "explicit topic wins over session_name" "$(printf '%s' "$line" | grep -c 'Reddit-Feedback auswerten')" "1"
+check "stale session title is not shown"      "$(printf '%s' "$line" | grep -c 'ganz frueher')" "0"
+
+# Another window must keep its own topic.
+OTHER=$(python3 -c "import json;print(json.dumps({'model':{'display_name':'Opus 5'},'session_id':'other-session','session_name':'Zweites Fenster','rate_limits':{'five_hour':{'used_percentage':5,'resets_at':9999999999}}}))")
+line=$(printf '%s' "$OTHER" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -1)
+check "a different session is unaffected" "$(printf '%s' "$line" | grep -c 'Zweites Fenster')" "1"
+
+# A corrupt topic file must fall back, not break the line.
+printf 'kaputt' > "$XDG_CACHE_HOME/bmo/topics/$SID.json"
+line=$(printf '%s' "$WITHBOTH" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -1)
+check "corrupt topic file falls back to the title" "$(printf '%s' "$line" | grep -c 'ganz frueher')" "1"
+unset XDG_CACHE_HOME
+
 rm -rf "$TMP"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
