@@ -30,6 +30,24 @@ Claude Code's own auth, model, tools, and **real** permission system.
 | **`/bmo <task>`** | Slash command inside any Claude Code session — hands a task to BMO. |
 | **`bin/bmo`** | Terminal command. `bmo <task>` runs a fresh, contextless BMO that still remembers you. |
 | **SessionStart banner** | A randomized BMO fastfetch greeting when a session starts. |
+| **`skills/`** | A bundled skills library so BMO works *methodically*, not just hands-on. |
+
+## Skills (BMO's superpowers)
+
+BMO ships with a `skills/` library — proven workflows BMO reaches for automatically when
+they fit, so tasks get done properly instead of improvised:
+
+- **brainstorming** — refine a vague idea into an agreed design before any code
+- **writing-plans** / **executing-plans** — break a design into bite-sized, testable steps
+- **systematic-debugging** — root-cause any bug before proposing a fix (no guess-fixes)
+- **test-driven-development** — RED → GREEN → REFACTOR
+- **writing-skills** — author or edit skills (including BMO's own)
+- **hacking** — curiosity-driven exploring, reverse-engineering, throwaway spikes *(BMO-original)*
+- **verification-before-completion**, code review, git worktrees, and more
+
+Most skills are vendored from [**Superpowers**](https://github.com/obra/superpowers) by
+Jesse Vincent (MIT) — see [`skills/CREDITS.md`](skills/CREDITS.md) for attribution and how
+to refresh them upstream.
 
 ## Hermes-style memory
 
