@@ -90,6 +90,29 @@ printf '[]' | "$CLI" >/dev/null 2>&1;       check "non-object json exits 0" "$?"
 BMO_USAGE_CACHE=/proc/nope/usage.json sh -c "printf '%s' '$PAYLOAD' | '$CLI' >/dev/null 2>&1"
 check "unwritable cache still exits 0" "$?" "0"
 
+
+# --- the pinned topic line ---------------------------------------------------
+TOPICED='{"model":{"display_name":"Opus 5"},"session_name":"Radiodock Feedback auswerten",
+ "rate_limits":{"five_hour":{"used_percentage":23,"resets_at":9999999999}}}'
+line=$(printf '%s' "$TOPICED" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+check "topic appears on its own row" "$(printf '%s' "$line" | grep -c '^▸ Radiodock Feedback auswerten$')" "1"
+check "state stays on the first row"  "$(printf '%s' "$line" | head -1 | grep -c 'Opus 5')" "1"
+# grep -c '' counts lines; wc -l counts newlines, and command substitution eats
+# the trailing one, so wc would report 1 here for a genuinely two-row output.
+check "two rows in total"             "$(printf '%s' "$line" | grep -c '')" "2"
+
+# A missing title must not leave a blank row that looks broken.
+NOTOPIC='{"model":{"display_name":"Opus 5"},
+ "rate_limits":{"five_hour":{"used_percentage":23,"resets_at":9999999999}}}'
+line=$(printf '%s' "$NOTOPIC" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+check "missing title says so" "$(printf '%s' "$line" | grep -c 'noch kein Thema')" "1"
+
+# Long titles must not wrap the status area.
+LONG=$(python3 -c "import json;print(json.dumps({'model':{'display_name':'Opus 5'},'session_name':'x'*250,'rate_limits':{'five_hour':{'used_percentage':5,'resets_at':9999999999}}}))")
+line=$(printf '%s' "$LONG" | "$CLI" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -1)
+check "long title is truncated" "$([ ${#line} -lt 110 ] && echo yes || echo no)" "yes"
+check "truncation is marked"    "$(printf '%s' "$line" | grep -c '…')" "1"
+
 rm -rf "$TMP"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

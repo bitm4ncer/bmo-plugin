@@ -109,8 +109,32 @@ def write_cache(payload):
         return False
 
 
+TOPIC_CHARS = 96
+
+
+def topic_of(payload):
+    """The one-line 'what is this window working on'.
+
+    `session_name` is the custom name from `--name` / `/rename` if there is one,
+    otherwise Claude Code's own AI-generated session title — which is exactly the
+    running topic. It is absent early on, before a title has been generated.
+    """
+    name = payload.get("session_name")
+    if isinstance(name, str) and name.strip():
+        topic = " ".join(name.split())
+        if len(topic) > TOPIC_CHARS:
+            topic = topic[: TOPIC_CHARS - 1] + "…"
+        return topic
+    return None
+
+
 def render(payload):
-    """The status line itself: model, context, and the 5-hour budget."""
+    """The status line: one line of state, one line saying what this window is on.
+
+    Two lines rather than one on purpose. The topic is the thing being pinned —
+    it is what lets several BMO windows be told apart at a glance — so it gets
+    its own row instead of competing for space with the numbers.
+    """
     parts = []
 
     model = (payload.get("model") or {}).get("display_name")
@@ -132,7 +156,19 @@ def render(payload):
             f"{DIM}{countdown(five.get('resets_at'))}{RESET}"
         )
 
-    return "  ".join(parts)
+    lines = []
+    if parts:
+        lines.append("  ".join(parts))
+
+    topic = topic_of(payload)
+    if topic:
+        lines.append(f"{DIM}▸{RESET} {topic}")
+    elif lines:
+        # No title yet — say so rather than leave the row blank, so the pinned
+        # line never looks like it has silently stopped working.
+        lines.append(f"{DIM}▸ (noch kein Thema){RESET}")
+
+    return "\n".join(lines)
 
 
 def main():
