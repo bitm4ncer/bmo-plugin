@@ -127,4 +127,5 @@ It uses `fastfetch` if installed, and degrades to a plain colored banner if not.
 
 ## License
 
-MIT
+MIT — see [`LICENSE`](LICENSE). Third-party attribution and the fan-work disclaimer
+are in [`NOTICE.md`](NOTICE.md).

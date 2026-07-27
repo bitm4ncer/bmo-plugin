@@ -19,16 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party components
-
-Most skills under `skills/` are vendored from Superpowers by Jesse Vincent,
-also under the MIT License. The upstream license text is preserved verbatim at
-`skills/LICENSE.superpowers`, and the vendoring changes are documented in
-`skills/CREDITS.md`.
-
-BMO is a character from *Adventure Time*, created by Pendleton Ward.
-This project is an unofficial, non-commercial fan tribute and is not
-affiliated with or endorsed by Cartoon Network or Frederator Studios.
