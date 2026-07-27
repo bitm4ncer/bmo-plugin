@@ -23,7 +23,7 @@ if [ "${1:-}" = "--compact" ]; then
   REYE=$(printf '%s' "$EYES" | awk '{print $NF}')
   MOUTH_T=$(printf '%s' "$MOUTH" | tr -d ' ')
   SAYING=$(shuf -n 1 "$SAYINGS_FILE")
-  printf '\x1b[1;36m[%s %s %s]\x1b[0m \x1b[1;32m%s\x1b[0m\n' "$LEYE" "$MOUTH_T" "$REYE" "$SAYING"
+  printf '\x1b[1;36m[%s %s %s]\x1b[0m \x1b[1;32m%s\x1b[0m\n' "$LEYE" "$MOUTH_T" "$REYE" "$SAYING" >&2
   exit 0
 fi
 
@@ -81,7 +81,7 @@ if command -v fastfetch >/dev/null 2>&1; then
   ]
 }
 EOF
-  fastfetch --config "$CFG"
+  fastfetch --config "$CFG" >&2
   exit 0
 fi
 
@@ -90,6 +90,6 @@ SAYING=$(shuf -n 1 "$SAYINGS_FILE")
 # Expand the $1..$6 color slots to ANSI so the ascii still looks right.
 sed -e 's/\$1/\x1b[32m/g' -e 's/\$2/\x1b[36m/g' -e 's/\$3/\x1b[33m/g' \
     -e 's/\$4/\x1b[31m/g' -e 's/\$5/\x1b[34m/g' -e 's/\$6/\x1b[37m/g' \
-    "$ASCII_FILE"
-printf '\x1b[0m'
-printf '\x1b[1;32m  %s\x1b[0m\n' "$SAYING"
+    "$ASCII_FILE" >&2
+printf '\x1b[0m' >&2
+printf '\x1b[1;32m  %s\x1b[0m\n' "$SAYING" >&2
