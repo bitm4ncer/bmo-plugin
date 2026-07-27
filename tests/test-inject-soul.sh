@@ -79,5 +79,38 @@ check "malformed stdin emits nothing" "" "$out" ""
 check "malformed stdin exits 0" "" "$rc" "0"
 teardown
 
+# --- a soul over the warn threshold injects fully, with a warning --------------
+setup
+mkdir -p "$(dirname "$SOUL")"
+# 240 lines x 34 chars is ~8160: over the 7000 warn threshold, under the 9000 hard cap.
+{ echo "# soul"; echo; echo "## Padding"; python3 -c 'print("- filler line to pad the soul out\n" * 240, end="")'; } > "$SOUL"
+out=$(run '{"agent_type":"bmo:bmo"}')
+check "warn threshold sets systemMessage" "" \
+  "$(printf '%s' "$out" | python3 -c 'import sys,json; print("yes" if json.load(sys.stdin).get("systemMessage") else "no")' 2>/dev/null)" "yes"
+check "warn threshold does not truncate" "" \
+  "$(printf '%s' "$out" | python3 -c 'import sys,json; print("yes" if "truncated" not in json.load(sys.stdin)["systemMessage"] else "no")' 2>/dev/null)" "yes"
+teardown
+
+# --- a soul over the hard cap is truncated at a section boundary ---------------
+setup
+mkdir -p "$(dirname "$SOUL")"
+{ echo "# soul"; echo; echo "## Keep"; echo "- short first section";
+  echo "## Drop"; python3 -c 'print("- filler line to blow past the hard cap\n" * 300, end="")'; } > "$SOUL"
+out=$(run '{"agent_type":"bmo:bmo"}')
+ctx=$(printf '%s' "$out" | python3 -c 'import sys,json; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' 2>/dev/null)
+check "truncated soul stays under the cap" "" "$([ ${#ctx} -lt 10000 ] && echo yes || echo no)" "yes"
+check "truncation keeps the first section" "" "$(printf '%s' "$ctx" | grep -c 'short first section')" "1"
+check "truncation drops the oversized section" "" "$(printf '%s' "$ctx" | grep -c 'blow past the hard cap')" "0"
+check "truncation warns the user" "" \
+  "$(printf '%s' "$out" | python3 -c 'import sys,json; print("yes" if "truncated" in json.load(sys.stdin).get("systemMessage","") else "no")' 2>/dev/null)" "yes"
+teardown
+
+# --- a normal-sized soul carries no warning -----------------------------------
+setup
+out=$(run '{"agent_type":"bmo:bmo"}')
+check "default soul carries no warning" "" \
+  "$(printf '%s' "$out" | python3 -c 'import sys,json; print("yes" if "systemMessage" not in json.load(sys.stdin) else "no")' 2>/dev/null)" "yes"
+teardown
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
