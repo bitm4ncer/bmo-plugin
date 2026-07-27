@@ -31,6 +31,7 @@ Claude Code's own auth, model, tools, and **real** permission system.
 | **`bin/bmo`** | Terminal command. `bmo <task>` runs a fresh, contextless BMO that still remembers you. |
 | **SessionStart banner** | A randomized BMO fastfetch greeting when a session starts. |
 | **`skills/`** | A bundled skills library so BMO works *methodically*, not just hands-on. |
+| **`soul.md`** | BMO's personality, in a file BMO can amend when you correct how it comes across. |
 
 ## Skills (BMO's superpowers)
 
@@ -48,6 +49,19 @@ they fit, so tasks get done properly instead of improvised:
 Most skills are vendored from [**Superpowers**](https://github.com/obra/superpowers) by
 Jesse Vincent (MIT) — see [`skills/CREDITS.md`](skills/CREDITS.md) for attribution and how
 to refresh them upstream.
+
+## BMO's soul
+
+BMO's personality is not baked into the plugin. It lives in
+`~/.claude/agent-memory/bmo-bmo/soul.md` — seeded from [`soul/soul.default.md`](soul/soul.default.md)
+on first run, then **BMO's to edit**. Correct how BMO comes across ("stop calling me
+friend", "shorter answers"), and BMO asks whether to keep it. Say yes and it persists,
+with a note recording when and why.
+
+A hook injects the soul into BMO's context at the start of every run, so it applies to a
+contextless `bmo` one-shot exactly as it does to an interactive session. Only voice is
+self-editable — safety, tool use and working style stay in
+[`agents/bmo.md`](agents/bmo.md), which BMO cannot rewrite.
 
 ## Hermes-style memory
 
