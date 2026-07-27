@@ -35,6 +35,7 @@ FACES = (
 
 RESET = "\033[0m"
 DIM = "\033[2m"
+BLUE = "\033[94m"   # bright blue — plain blue (34) is hard to read on a dark terminal
 GREEN = "\033[32m"
 YELLOW = "\033[33m"
 RED = "\033[31m"
@@ -162,10 +163,11 @@ def render(payload):
 
     topic = topic_of(payload)
     if topic:
-        lines.append(f"{DIM}▸{RESET} {topic}")
+        lines.append(f"{BLUE}▸ {topic}{RESET}")
     elif lines:
         # No title yet — say so rather than leave the row blank, so the pinned
-        # line never looks like it has silently stopped working.
+        # line never looks like it has silently stopped working. Dim, not blue:
+        # the placeholder should read as absence, not as a topic.
         lines.append(f"{DIM}▸ (noch kein Thema){RESET}")
 
     return "\n".join(lines)
