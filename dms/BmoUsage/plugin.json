@@ -1,0 +1,20 @@
+{
+  "id": "bmoUsage",
+  "name": "Claude Usage (BMO)",
+  "description": "Your whole Claude subscription's 5-hour and weekly limits, shown as BMO's face. Counts every Claude Code session, every bmo one-shot and Claude on the web \u2014 it is the account limit, not this agent's. Reads no credentials and makes no network calls: the numbers come from Claude Code's own status line.",
+  "version": "0.1.0",
+  "author": "bitm4ncer",
+  "type": "widget",
+  "capabilities": [
+    "dankbar-widget"
+  ],
+  "component": "./BmoUsageWidget.qml",
+  "settings": "./BmoUsageSettings.qml",
+  "icon": "smart_toy",
+  "requires_dms": ">=0.1.0",
+  "requires": [],
+  "permissions": [
+    "settings_read",
+    "settings_write"
+  ]
+}

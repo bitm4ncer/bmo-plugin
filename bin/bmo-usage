@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""bmo-usage — Claude Code status line that also feeds BMO's bar widget.
+
+Claude Code hands the status line a JSON payload on stdin that already contains
+`rate_limits` for Pro/Max accounts. This script renders a compact line for the
+terminal and tees those limits to a cache file the DMS widget watches.
+
+That is the whole trick, and it is why nothing here reads
+~/.claude/.credentials.json or talks to any API: the numbers are given to us.
+
+Install by pointing statusLine at it in ~/.claude/settings.json:
+
+    "statusLine": {"type": "command", "command": "bmo-usage"}
+
+Runs on every render tick, so it stays cheap and never raises.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+WARN_PCT = 70
+CRIT_PCT = 90
+
+# The faces are BMO's mood about how much budget is left, not decoration:
+# the shape alone should tell you where you stand without reading the number.
+FACES = (
+    (50,  "[> ω <]"),   # plenty left
+    (70,  "[o ‿ o]"),   # working
+    (90,  "[◉ ꞈ ◉]"),   # careful
+    (101, "[X ꞈ X]"),   # spent
+)
+
+RESET = "\033[0m"
+DIM = "\033[2m"
+GREEN = "\033[32m"
+YELLOW = "\033[33m"
+RED = "\033[31m"
+CYAN = "\033[36m"
+
+
+def face_for(pct):
+    """BMO's face for a usage percentage."""
+    for threshold, face in FACES:
+        if pct < threshold:
+            return face
+    return FACES[-1][1]
+
+
+def colour_for(pct):
+    if pct >= CRIT_PCT:
+        return RED
+    if pct >= WARN_PCT:
+        return YELLOW
+    return GREEN
+
+
+def countdown(reset_at, now=None):
+    """Human time until a reset epoch: '4h 12m', '3d 1h', 'now'."""
+    if not reset_at:
+        return "?"
+    seconds = int(reset_at) - int(now if now is not None else time.time())
+    if seconds <= 0:
+        return "now"
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes = seconds // 60
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{max(1, minutes)}m"
+
+
+def cache_path():
+    base = os.environ.get("BMO_USAGE_CACHE")
+    if base:
+        return Path(base)
+    xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(xdg) / "bmo" / "usage.json"
+
+
+def write_cache(payload):
+    """Persist the limits for the bar widget. Absent limits leave the cache alone.
+
+    An API-key account never gets `rate_limits`; overwriting a good cache with
+    nulls would make the widget claim 0% rather than admit it has no data.
+    """
+    limits = payload.get("rate_limits")
+    if not isinstance(limits, dict) or not limits:
+        return False
+
+    record = {
+        "five_hour": limits.get("five_hour"),
+        "seven_day": limits.get("seven_day"),
+        "captured_at": int(time.time()),
+    }
+    path = cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Write-then-rename so the widget never reads a half-written file.
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(record), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
+
+
+def render(payload):
+    """The status line itself: model, context, and the 5-hour budget."""
+    parts = []
+
+    model = (payload.get("model") or {}).get("display_name")
+    if model:
+        parts.append(f"{CYAN}{model}{RESET}")
+
+    context = payload.get("context_window") or {}
+    used = context.get("used_percentage")
+    if isinstance(used, (int, float)):
+        parts.append(f"{DIM}ctx{RESET} {int(used)}%")
+
+    limits = payload.get("rate_limits") or {}
+    five = limits.get("five_hour") or {}
+    pct = five.get("used_percentage")
+    if isinstance(pct, (int, float)):
+        pct = int(pct)
+        parts.append(
+            f"{colour_for(pct)}{face_for(pct)} {pct}%{RESET} "
+            f"{DIM}{countdown(five.get('resets_at'))}{RESET}"
+        )
+
+    return "  ".join(parts)
+
+
+def main():
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            payload = {}
+    except (ValueError, OSError):
+        payload = {}
+
+    try:
+        write_cache(payload)
+    except Exception:
+        pass  # the status line must render even if the cache cannot be written
+
+    line = render(payload)
+    if line:
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.exit(0)
+    except Exception:
+        # A broken status line would be visible on every single render.
+        sys.exit(0)

@@ -84,6 +84,39 @@ Reddit needs no account: it reads old.reddit's public HTML. YouTube needs `yt-dl
 either on your PATH, or in a venv at `~/.local/share/bmo/venv` (which avoids the Arch
 package's hard dependency on deno). `bmo-reach` tells you how if it's missing.
 
+## Usage in your bar (niri + DankMaterialShell)
+
+`dms/BmoUsage/` is a DankBar widget showing your **whole Claude subscription's** limits —
+every session, every `bmo` one-shot, and Claude on the web — as BMO's face:
+
+```
+[> ω <] 23%  4h12m      under 50%, plenty left
+[o ‿ o] 61%  2h04m      working
+[◉ ꞈ ◉] 77%  12m        careful
+[X ꞈ X] 96%  6m         spent
+```
+
+Unlike the other Claude usage widgets in the DMS registry, this one **reads no credentials
+and makes no network calls**. Claude Code already hands `rate_limits` to the status line;
+`bin/bmo-usage` renders that line and tees the numbers to `~/.cache/bmo/usage.json`, which
+the widget watches. Its manifest requests only `settings_read`/`settings_write` — no
+`process`, no `network`.
+
+```bash
+# 1. point Claude Code's status line at bmo-usage
+#    "statusLine": {"type": "command", "command": "<repo>/bin/bmo-usage"}
+# 2. link the widget into DMS and enable it
+ln -sfn <repo>/dms/BmoUsage ~/.config/DankMaterialShell/plugins/BmoUsage
+dms ipc call plugin-scan scan
+dms ipc call plugins enable bmoUsage
+# 3. add "bmoUsage" to a widget list in ~/.config/DankMaterialShell/settings.json, then
+dms restart
+```
+
+The cache only refreshes while a Claude session runs. That is fine rather than misleading:
+each limit carries `resets_at`, so once the window has rolled over the widget shows 0%
+instead of a stale number.
+
 ## Hermes-style memory
 
 Every `bmo` call is **contextless** — a fresh `claude -p`, no conversation carried over,
