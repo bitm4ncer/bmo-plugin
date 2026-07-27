@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""bmo-recall — let BMO recall past work from Claude Code transcripts.
+
+Read-only. Three verbs:
+
+    bmo-recall list   [--limit N] [--since YYYY-MM-DD] [--project SUBSTR]
+    bmo-recall search <query> [--limit N]
+    bmo-recall read   <session-id-prefix> [--full]
+
+Transcripts live under ~/.claude/projects/<project>/<session-id>.jsonl
+(override with BMO_RECALL_ROOT, which the tests use).
+
+Two things this gets right that a naive implementation does not:
+
+1. Records of type "user" are mostly NOT the user. Most are tool_result blocks
+   — machine output. Only a plain-string content, or a list containing "text"
+   blocks, is a human turn.
+2. Transcripts are appended to while sessions run, so an active file's last line
+   can be a partial write. Unparseable lines are skipped, never fatal.
+
+Output is capped by design: every verb has a byte budget, and truncation is
+always announced rather than silent.
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+# Output budgets, in bytes. Roughly 4 bytes per token.
+CAP_LIST = 1_400
+CAP_SEARCH = 2_000
+CAP_READ = 6_000
+CAP_READ_FULL = 20_000
+
+EXCERPT_CHARS = 200
+ASSISTANT_TRIM = 300
+
+
+# --------------------------------------------------------------------------- #
+# Extraction — the one place the tool_result trap is solved.
+# --------------------------------------------------------------------------- #
+
+def human_text(record):
+    """The text a human actually typed, or None if this isn't a human turn."""
+    content = record.get("message", {}).get("content")
+    if isinstance(content, str):
+        return content.strip() or None
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        text = "\n".join(p for p in parts if p).strip()
+        return text or None
+    return None
+
+
+def assistant_text(record):
+    """The prose an assistant replied with, ignoring tool calls and thinking."""
+    content = record.get("message", {}).get("content")
+    if isinstance(content, str):
+        return content.strip() or None
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        text = "\n".join(p for p in parts if p).strip()
+        return text or None
+    return None
+
+
+def excerpt_around(text, needle):
+    """A window centred on the match, so the hit is actually visible.
+
+    Cutting from the start of the turn hides the match in any long reply, which
+    defeats the point of searching for a specific command or path.
+    """
+    flat = " ".join(text.split())
+    position = flat.lower().find(needle)
+    if position < 0 or len(flat) <= EXCERPT_CHARS:
+        return flat if len(flat) <= EXCERPT_CHARS else flat[:EXCERPT_CHARS] + "…"
+
+    start = max(0, position - EXCERPT_CHARS // 3)
+    end = min(len(flat), start + EXCERPT_CHARS)
+    window = flat[start:end]
+    return ("…" if start > 0 else "") + window + ("…" if end < len(flat) else "")
+
+
+def parse_session(path):
+    """Read one transcript into a summary dict. Never raises on bad content."""
+    title = None
+    timestamps = []
+    project = path.parent.name
+    turns = []          # (role, text) in file order, human + assistant prose only
+
+    try:
+        handle = path.open(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    with handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, TypeError):
+                # Partial final line of an active session, or corruption. Skip.
+                continue
+            if not isinstance(record, dict):
+                continue
+
+            rtype = record.get("type")
+            if rtype in ("ai-title", "custom-title"):
+                title = (
+                    record.get("aiTitle")
+                    or record.get("customTitle")
+                    or record.get("title")
+                    or title
+                )
+                continue
+
+            if record.get("timestamp"):
+                timestamps.append(record["timestamp"])
+
+            # Subagent chatter inside a main transcript is plumbing, not work.
+            if record.get("isSidechain"):
+                continue
+
+            if rtype == "user":
+                text = human_text(record)
+                if text:
+                    turns.append(("user", text))
+            elif rtype == "assistant":
+                text = assistant_text(record)
+                if text:
+                    turns.append(("assistant", text))
+
+    if not timestamps and not turns:
+        return None
+
+    timestamps.sort()
+    return {
+        "id": path.stem,
+        "short": path.stem[:8],
+        "title": title,
+        "project": project,
+        "start": timestamps[0][:16].replace("T", " ") if timestamps else "?",
+        "date": timestamps[0][:10] if timestamps else "?",
+        "turns": turns,
+        "human_turns": sum(1 for role, _ in turns if role == "user"),
+    }
+
+
+def corpus_root():
+    override = os.environ.get("BMO_RECALL_ROOT")
+    if override:
+        return Path(override)
+    return Path.home() / ".claude" / "projects"
+
+
+def load_sessions():
+    root = corpus_root()
+    if not root.is_dir():
+        return None
+    sessions = []
+    for path in sorted(root.glob("*/*.jsonl")):
+        # subagents/ holds internal dispatch transcripts, not recallable work.
+        if "subagents" in path.parts:
+            continue
+        session = parse_session(path)
+        if session:
+            sessions.append(session)
+    return sessions
+
+
+def rank(session):
+    """Substantive sessions first, without excluding anything."""
+    score = 10 if session["title"] else 0
+    score += min(session["human_turns"], 20)
+    return (score, session["start"])
+
+
+def emit(lines, cap, noun="lines"):
+    """Print under a byte cap, announcing anything dropped."""
+    out = []
+    used = 0
+    for line in lines:
+        cost = len(line.encode("utf-8")) + 1
+        if used + cost > cap:
+            remaining = len(lines) - len(out)
+            print("\n".join(out))
+            print(f"… {remaining} more {noun}, narrow with --project, --since or a longer query")
+            return
+        out.append(line)
+        used += cost
+    if out:
+        print("\n".join(out))
+
+
+def no_corpus():
+    print(f"no transcripts found at {corpus_root()}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Verbs
+# --------------------------------------------------------------------------- #
+
+def cmd_list(args):
+    sessions = load_sessions()
+    if sessions is None:
+        return no_corpus()
+    if args.since:
+        sessions = [s for s in sessions if s["date"] >= args.since]
+    if args.project:
+        sessions = [s for s in sessions if args.project in s["project"]]
+    if not sessions:
+        print("no sessions match")
+        return 0
+
+    sessions.sort(key=rank, reverse=True)
+    shown = sessions[: args.limit]
+    dropped = len(sessions) - len(shown)
+
+    lines = [
+        f"{s['start']}  {s['human_turns']:>3}t  {s['short']}  "
+        f"{(s['title'] or '(untitled)')[:40]:<40}  {s['project']}"
+        for s in shown
+    ]
+    emit(lines, CAP_LIST, "sessions")
+    if dropped > 0:
+        print(f"… {dropped} more sessions, raise --limit or narrow with --project/--since")
+    return 0
+
+
+def cmd_search(args):
+    sessions = load_sessions()
+    if sessions is None:
+        return no_corpus()
+
+    needle = args.query.lower()
+    hits = []
+    for session in sorted(sessions, key=rank, reverse=True):
+        # At most one excerpt per role: the question and the answer are usually
+        # in different turns, and the assistant turn is where a command lives.
+        # Capping at two keeps the budget honest without hiding the answer.
+        picked = {}
+        for role, text in session["turns"]:
+            if role in picked or needle not in text.lower():
+                continue
+            picked[role] = excerpt_around(text, needle)
+            if len(picked) == 2:
+                break
+        if picked:
+            hits.append((session, picked))
+
+    if not hits:
+        print("no matches — try a shorter or more distinctive query")
+        return 0
+
+    shown = hits[: args.limit]
+    lines = []
+    for session, picked in shown:
+        lines.append(
+            f"{session['short']}  {session['date']}  {session['title'] or '(untitled)'}"
+        )
+        for role, marker in (("user", "›"), ("assistant", "‹")):
+            if role in picked:
+                lines.append(f"  {marker} {picked[role]}")
+    emit(lines, CAP_SEARCH, "matches")
+
+    dropped = len(hits) - len(shown)
+    if dropped > 0:
+        print(f"… {dropped} more matching sessions, raise --limit or use a longer query")
+    return 0
+
+
+def cmd_read(args):
+    sessions = load_sessions()
+    if sessions is None:
+        return no_corpus()
+
+    matches = [s for s in sessions if s["id"].startswith(args.session)]
+    if not matches:
+        print(f"no session starts with {args.session!r}")
+        recent = sorted(sessions, key=lambda s: s["start"], reverse=True)[:3]
+        for s in recent:
+            print(f"  nearest: {s['short']}  {s['date']}  {s['title'] or '(untitled)'}")
+        return 0
+    if len(matches) > 1:
+        print(f"{args.session!r} is ambiguous — {len(matches)} sessions match:")
+        for s in matches[:8]:
+            print(f"  {s['short']}  {s['date']}  {s['title'] or '(untitled)'}")
+        return 0
+
+    session = matches[0]
+    cap = CAP_READ_FULL if args.full else CAP_READ
+    print(
+        f"# {session['title'] or '(untitled)'}  "
+        f"({session['short']}, {session['start']}, {session['project']})\n"
+    )
+
+    lines = []
+    for role, text in session["turns"]:
+        text = " ".join(text.split())
+        if role == "user":
+            lines.append(f"› {text}")
+        else:
+            if not args.full and len(text) > ASSISTANT_TRIM:
+                text = text[:ASSISTANT_TRIM] + "…"
+            lines.append(f"‹ {text}")
+    emit(lines, cap, "turns")
+
+    if not args.full:
+        print("\n(assistant replies trimmed; --full for everything, at ~4x the tokens)")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="bmo-recall", description="Recall past Claude Code sessions."
+    )
+    sub = parser.add_subparsers(dest="verb", required=True)
+
+    p_list = sub.add_parser("list", help="browse past sessions, newest and richest first")
+    p_list.add_argument("--limit", type=int, default=15)
+    p_list.add_argument("--since", help="only sessions on or after YYYY-MM-DD")
+    p_list.add_argument("--project", help="substring match on the project directory")
+    p_list.set_defaults(func=cmd_list)
+
+    p_search = sub.add_parser("search", help="full-text search across past sessions")
+    p_search.add_argument("query")
+    p_search.add_argument("--limit", type=int, default=8)
+    p_search.set_defaults(func=cmd_search)
+
+    p_read = sub.add_parser("read", help="reconstruct one past session")
+    p_read.add_argument("session", help="session id or unique prefix")
+    p_read.add_argument("--full", action="store_true", help="do not trim assistant replies")
+    p_read.set_defaults(func=cmd_read)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
