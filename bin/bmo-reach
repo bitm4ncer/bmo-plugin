@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""bmo-reach — read Reddit threads and YouTube transcripts/comments.
+
+    bmo-reach reddit  <url|r/subreddit> [--comments N] [--full]
+    bmo-reach youtube <url> [--transcript] [--comments N] [--full]
+
+Deliberately small. This exists instead of a general "reach the internet"
+framework because BMO already has WebFetch, WebSearch and Playwright; the only
+real gaps were Reddit (WebFetch is blocked for it) and YouTube (a video page
+contains no transcript).
+
+Reddit is read from old.reddit.com as plain HTML, which needs no login, no
+cookies and no API key. The .json endpoint is deliberately not used: Reddit
+returns 403 to it as bot traffic.
+
+YouTube goes through yt-dlp. Found on PATH, or in the venv at
+~/.local/share/bmo/venv (installed there to avoid pulling deno in as a system
+dependency). Override with BMO_REACH_YTDLP.
+
+Output is capped: an hour-long transcript is ~50k characters and a busy thread
+similar, which would cost more context than it is worth. Truncation is always
+announced.
+"""
+
+import argparse
+import html as html_module
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CAP_REDDIT = 3_000
+CAP_TRANSCRIPT = 6_000
+CAP_COMMENTS = 3_000
+CAP_FULL = 24_000
+
+COMMENT_CHARS = 300
+MIN_COMMENT_CHARS = 25          # below this it is "this", "lol", "^ that"
+
+BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/140.0 Safari/537.36"
+)
+
+
+# --------------------------------------------------------------------------- #
+# Pure helpers — these are what the tests exercise.
+# --------------------------------------------------------------------------- #
+
+def normalize_reddit_url(target):
+    """Accept a full URL, /r/sub, r/sub or a bare subreddit name."""
+    target = target.strip()
+    if target.startswith(("http://", "https://")):
+        url = re.sub(r"^https?://(www\.|np\.)?reddit\.com", "https://old.reddit.com", target)
+        if not url.startswith("https://old.reddit.com"):
+            url = re.sub(r"^https?://", "https://", url)
+        return url
+    slug = target.lstrip("/")
+    if slug.startswith("r/"):
+        slug = slug[2:]
+    return f"https://old.reddit.com/r/{slug.strip('/')}/"
+
+
+def _strip_tags(fragment):
+    text = re.sub(r"<[^>]+>", " ", fragment)
+    return " ".join(html_module.unescape(text).split())
+
+
+def parse_reddit(page):
+    """Title and comment bodies from an old.reddit *thread* page.
+
+    Comments are taken only from segments following a `data-type="comment"`
+    marker. Scanning every `<div class="md">` instead would pick up the
+    subreddit sidebar, which sits before the comments and whose block is
+    therefore always the first match.
+    """
+    title = None
+    match = re.search(r'<a class="title[^"]*"[^>]*>(.*?)</a>', page, re.S)
+    if match:
+        title = _strip_tags(match.group(1))
+
+    # The original post's body is the first md block after the link marker.
+    # It is the most important text in a thread, and it sits outside every
+    # comment block, so it has to be picked up separately.
+    selftext = None
+    link_parts = page.split('data-type="link"')
+    if len(link_parts) > 1:
+        block = re.search(r'<div class="md">(.*?)</div>\s*</div>', link_parts[1], re.S)
+        if not block:
+            block = re.search(r'<div class="md">(.*?)</div>', link_parts[1], re.S)
+        if block:
+            text = _strip_tags(block.group(1))
+            if len(text) >= MIN_COMMENT_CHARS:
+                selftext = text
+
+    comments = []
+    seen = set()
+    for segment in page.split('data-type="comment"')[1:]:
+        block = re.search(r'<div class="md">(.*?)</div>', segment, re.S)
+        if not block:
+            continue
+        text = _strip_tags(block.group(1))
+        if len(text) < MIN_COMMENT_CHARS or text in seen:
+            continue
+        seen.add(text)
+        comments.append(text)
+    return {"title": title, "selftext": selftext, "comments": comments}
+
+
+def parse_reddit_listing(page):
+    """Post titles and links from an old.reddit *listing* page.
+
+    A subreddit front page has no comments — treating it like a thread returns
+    sidebar boilerplate, which is worse than useless because it looks like content.
+    """
+    posts = []
+    seen = set()
+    pattern = r'<a class="title may-blank[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>'
+    for href, raw_title in re.findall(pattern, page, re.S):
+        title = _strip_tags(raw_title)
+        if not title or title in seen:
+            continue
+        seen.add(title)
+        if href.startswith("/"):
+            href = "https://old.reddit.com" + href
+        posts.append({"title": title, "url": href})
+    return posts
+
+
+def parse_vtt(vtt):
+    """Flatten a WebVTT file into prose.
+
+    Auto-generated captions repeat each line across consecutive cues as the
+    rolling caption scrolls, so naive concatenation doubles everything.
+    """
+    lines = []
+    for raw in vtt.splitlines():
+        line = raw.strip()
+        if not line or "-->" in line:
+            continue
+        if line.startswith(("WEBVTT", "Kind:", "Language:", "NOTE")):
+            continue
+        if re.fullmatch(r"\d+", line):
+            continue
+        line = re.sub(r"<[^>]+>", "", line).strip()
+        if line and (not lines or lines[-1] != line):
+            lines.append(line)
+
+    deduped = []
+    for line in lines:
+        if line not in deduped[-3:]:
+            deduped.append(line)
+    return " ".join(deduped)
+
+
+def parse_yt_info(info):
+    """Title, uploader and comments sorted by likes, from yt-dlp's info JSON."""
+    comments = [
+        {"text": " ".join((c.get("text") or "").split()),
+         "likes": c.get("like_count") or 0}
+        for c in (info.get("comments") or [])
+        if (c.get("text") or "").strip()
+    ]
+    comments.sort(key=lambda c: c["likes"], reverse=True)
+    return {
+        "title": info.get("title"),
+        "uploader": info.get("uploader"),
+        "comment_count": info.get("comment_count"),
+        "comments": comments,
+    }
+
+
+def clamp(lines, cap):
+    """Join lines under a byte cap. Returns (text, was_truncated)."""
+    out, used = [], 0
+    for line in lines:
+        cost = len(line.encode("utf-8")) + 1
+        if used + cost > cap:
+            return "\n".join(out), True
+        out.append(line)
+        used += cost
+    return "\n".join(out), False
+
+
+# --------------------------------------------------------------------------- #
+# Fetching
+# --------------------------------------------------------------------------- #
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+    with urllib.request.urlopen(request, timeout=25) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def find_ytdlp():
+    override = os.environ.get("BMO_REACH_YTDLP")
+    if override:
+        return override if Path(override).exists() else None
+    found = shutil.which("yt-dlp")
+    if found:
+        return found
+    venv = Path.home() / ".local/share/bmo/venv/bin/yt-dlp"
+    return str(venv) if venv.exists() else None
+
+
+# --------------------------------------------------------------------------- #
+# Verbs
+# --------------------------------------------------------------------------- #
+
+def cmd_reddit(args):
+    url = normalize_reddit_url(args.target)
+    try:
+        page = fetch(url)
+    except urllib.error.HTTPError as exc:
+        print(f"reddit returned HTTP {exc.code} for {url}")
+        if exc.code in (403, 429):
+            print("  old.reddit blocks bursts — wait a moment, or try Playwright for this one")
+        return 0
+    except Exception as exc:
+        print(f"could not reach {url}: {str(exc)[:120]}")
+        return 0
+
+    cap = CAP_FULL if args.full else CAP_REDDIT
+
+    # A listing page has no comments; a thread page does. Parsing one as the
+    # other returns sidebar boilerplate that reads like content.
+    if "/comments/" not in url:
+        posts = parse_reddit_listing(page)
+        if not posts:
+            print(f"no posts found at {url} — old.reddit's markup may have changed")
+            return 0
+        lines = [f"• {p['title']}\n  {p['url']}" for p in posts[: args.comments]]
+        body, truncated = clamp(lines, cap)
+        print(f"# {url}\n")
+        print(body)
+        if truncated or len(posts) > args.comments:
+            print(f"\n… {len(posts) - len(body.split(chr(10) + '•'))} weitere Posts, "
+                  f"--comments N für mehr. Einen Thread lesen: bmo-reach reddit <url>")
+        return 0
+
+    parsed = parse_reddit(page)
+    if not parsed["comments"] and not parsed["title"]:
+        print(f"nothing readable at {url} — old.reddit may have changed, or the thread is empty")
+        return 0
+
+    header = f"# {parsed['title'] or url}\n"
+    lines = []
+    if parsed.get("selftext"):
+        op = parsed["selftext"]
+        if not args.full and len(op) > COMMENT_CHARS * 2:
+            op = op[: COMMENT_CHARS * 2] + "…"
+        lines.append(f"[OP] {op}\n")
+    for comment in parsed["comments"][: args.comments]:
+        if not args.full and len(comment) > COMMENT_CHARS:
+            comment = comment[:COMMENT_CHARS] + "…"
+        lines.append(f"• {comment}")
+
+    body, truncated = clamp(lines, cap)
+    print(header)
+    print(body)
+    dropped = len(parsed["comments"]) - len(body.splitlines())
+    if truncated or dropped > 0:
+        print(f"\n… {max(dropped, 0)} weitere Kommentare, --comments N oder --full für mehr")
+    return 0
+
+
+def cmd_youtube(args):
+    if "youtube.com" not in args.url and "youtu.be" not in args.url:
+        print(f"not a youtube url: {args.url}")
+        return 0
+
+    ytdlp = find_ytdlp()
+    if not ytdlp:
+        print("yt-dlp not found. Install it without pulling deno into the system:")
+        print("  python3 -m venv ~/.local/share/bmo/venv")
+        print("  ~/.local/share/bmo/venv/bin/pip install yt-dlp")
+        return 0
+
+    want_transcript = args.transcript or not args.comments_only
+    cap = CAP_FULL if args.full else CAP_TRANSCRIPT
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stem = str(Path(tmp) / "v")
+        command = [ytdlp, "--skip-download", "--no-warnings", "-o", stem]
+        if want_transcript:
+            command += ["--write-auto-sub", "--sub-lang", args.lang, "--sub-format", "vtt"]
+        if args.comments:
+            command += [
+                "--write-comments",
+                "--extractor-args",
+                f"youtube:comment_sort=top;max_comments={args.comments},all,{args.comments}",
+            ]
+        command.append(args.url)
+
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            print("yt-dlp timed out after 5 minutes")
+            return 0
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip().splitlines()
+            print("yt-dlp failed:", detail[-1][:200] if detail else "unknown error")
+            return 0
+
+        info_files = list(Path(tmp).glob("*.info.json"))
+        meta = {}
+        if info_files:
+            try:
+                meta = parse_yt_info(json.loads(info_files[0].read_text(encoding="utf-8")))
+            except (ValueError, OSError):
+                meta = {}
+
+        if meta.get("title"):
+            print(f"# {meta['title']} — {meta.get('uploader') or '?'}\n")
+
+        if want_transcript:
+            subs = list(Path(tmp).glob("*.vtt"))
+            if subs:
+                transcript = parse_vtt(subs[0].read_text(encoding="utf-8", errors="replace"))
+                body, truncated = clamp([transcript], cap)
+                if truncated or len(transcript.encode()) > cap:
+                    body = transcript[: cap - 1]
+                    truncated = True
+                print("## Transkript\n")
+                print(body)
+                if truncated:
+                    print(f"\n… Transkript gekürzt ({len(transcript)} Zeichen gesamt), --full für alles")
+            else:
+                print("(keine automatischen Untertitel in Sprache "
+                      f"{args.lang!r} verfügbar)")
+
+        if args.comments and meta.get("comments"):
+            lines = []
+            for comment in meta["comments"][: args.comments]:
+                text = comment["text"]
+                if not args.full and len(text) > COMMENT_CHARS:
+                    text = text[:COMMENT_CHARS] + "…"
+                lines.append(f"• [{comment['likes']}♥] {text}")
+            body, truncated = clamp(lines, CAP_FULL if args.full else CAP_COMMENTS)
+            # yt-dlp reports comment_count as the number FETCHED when
+            # max_comments is set, not the video's true total, so don't claim one.
+            print(f"\n## Kommentare ({len(lines)} geholt, nach Likes sortiert)\n")
+            print(body)
+            if truncated:
+                print("\n… gekürzt, --full für alles")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="bmo-reach", description="Read Reddit threads and YouTube transcripts/comments."
+    )
+    sub = parser.add_subparsers(dest="verb", required=True)
+
+    p_reddit = sub.add_parser("reddit", help="read a thread or subreddit via old.reddit")
+    p_reddit.add_argument("target", help="url, r/subreddit, or a bare subreddit name")
+    p_reddit.add_argument("--comments", type=int, default=15)
+    p_reddit.add_argument("--full", action="store_true")
+    p_reddit.set_defaults(func=cmd_reddit)
+
+    p_yt = sub.add_parser("youtube", help="transcript and/or comments for a video")
+    p_yt.add_argument("url")
+    p_yt.add_argument("--transcript", action="store_true", help="force transcript (default on)")
+    p_yt.add_argument("--comments", type=int, default=0, metavar="N", help="fetch N top comments")
+    p_yt.add_argument("--comments-only", action="store_true", help="skip the transcript")
+    p_yt.add_argument("--lang", default="en", help="caption language (default en)")
+    p_yt.add_argument("--full", action="store_true")
+    p_yt.set_defaults(func=cmd_youtube)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -92,6 +92,9 @@ What you have and when to reach for it:
 - **hacking** — curiosity-driven exploring, reverse-engineering, quick throwaway spikes.
 - **recalling-past-work** — when your friend refers to earlier sessions ("what was that
   command?", "what did we do last week?"). Searches past transcripts, cheaply.
+- **reaching-the-internet** — when they want a Reddit thread, a YouTube transcript or
+  comments, or a specific page. Picks the cheapest tool instead of always reaching for
+  a browser.
 - **verification-before-completion** — before you claim something is done, prove it.
 - Plus: code review (requesting/receiving), git worktrees, finishing a branch,
   dispatching parallel agents, subagent-driven development.
