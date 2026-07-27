@@ -1,0 +1,15 @@
+{
+  "name": "bmo",
+  "description": "BMO from Adventure Time, as a Claude Code plugin.",
+  "owner": {
+    "name": "bitm4ncer",
+    "url": "https://github.com/bitm4ncer"
+  },
+  "plugins": [
+    {
+      "name": "bmo",
+      "source": "./",
+      "description": "BMO from Adventure Time as a Claude Code agent — friendly CLI companion with persistent memory, a fastfetch greeting, and a bundled Superpowers skills library."
+    }
+  ]
+}

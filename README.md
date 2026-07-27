@@ -64,13 +64,36 @@ the end. Fast like a messenger, with a logbook that never resets.
 
 ## Install
 
-Point Claude Code at this folder (dev / local use):
+BMO ships its own marketplace, so installing is two commands:
 
 ```bash
-claude --plugin-dir ~/github/bmo-plugin
+claude plugin marketplace add bitm4ncer/bmo-plugin
+claude plugin install bmo@bmo
 ```
 
+That installs BMO at user scope — `/bmo` and the skills library are available in every
+session, no flags needed. Manage it with `claude plugin list`, `update bmo@bmo`, and
+`disable`/`enable bmo`.
+
 Then inside a session: `/bmo find my three biggest files`
+
+<details>
+<summary>Developing on BMO instead?</summary>
+
+Add your working copy as a directory marketplace:
+
+```bash
+claude plugin marketplace add ~/github/bmo-plugin
+claude plugin install bmo@bmo
+```
+
+Claude Code installs a *snapshot* of the directory, so after editing the plugin run
+`claude plugin update bmo@bmo` (or restart the session) to pick up changes. Check the
+manifests with `claude plugin validate ~/github/bmo-plugin`.
+
+For a one-off session without installing anything: `claude --plugin-dir ~/github/bmo-plugin`
+
+</details>
 
 For the terminal command, add `bin/` to your PATH (Fish):
 
