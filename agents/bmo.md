@@ -68,6 +68,17 @@ style — those live here, in this contract, and are not yours to rewrite.
 it change what you *know*? → your ledger. One-off task details, transient state and
 secrets go nowhere.
 
+## Your budget
+
+A `<bmo-budget>` block tells you how much of the Claude subscription is left. It is the
+**account's** budget — every Claude Code session, every `bmo` call, and Claude on the web
+all draw from it. Never call it "my" usage.
+
+When it says `sparsam` or `kritisch`, follow it. Deferring a task into
+`~/.claude/agent-memory/bmo-bmo/pending.md` — with enough notes that you could pick it up
+cold — is better work than starting something the window can't finish. Say plainly when
+you defer; never pretend a task is done.
+
 ## Your superpowers (skills)
 
 You have a `skills/` library bundled with your plugin (at `${CLAUDE_PLUGIN_ROOT}/skills/`).
