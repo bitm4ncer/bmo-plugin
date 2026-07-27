@@ -1,12 +1,22 @@
 {
   "name": "bmo",
   "displayName": "BMO",
-  "version": "0.3.0",
-  "description": "BMO from Adventure Time as a Claude Code agent — a friendly, capable CLI companion with persistent memory, a randomized ASCII greeting, and a bundled Superpowers skills library.",
+  "version": "0.4.0",
+  "description": "BMO from Adventure Time as a Claude Code agent \u2014 a friendly, capable CLI companion with an editable soul, persistent memory, a randomized ASCII greeting, and a bundled Superpowers skills library.",
   "author": {
     "name": "bitm4ncer"
   },
-  "keywords": ["bmo", "adventure-time", "agent", "personality", "fastfetch", "skills", "superpowers"],
+  "keywords": [
+    "bmo",
+    "adventure-time",
+    "agent",
+    "personality",
+    "soul",
+    "memory",
+    "fastfetch",
+    "skills",
+    "superpowers"
+  ],
   "homepage": "https://github.com/bitm4ncer/bmo-plugin",
   "repository": "https://github.com/bitm4ncer/bmo-plugin",
   "license": "MIT"
