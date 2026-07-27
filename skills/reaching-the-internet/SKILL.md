@@ -24,9 +24,26 @@ would return in 200 ms is the most common way to waste your friend's tokens and 
 ## Reddit
 
 ```
+bmo-reach reddit-search "begriff"                 # find threads by keyword
+bmo-reach reddit-search "x" --sub NTSradio --sort new
 bmo-reach reddit r/archlinux                      # what is on the subreddit
 bmo-reach reddit <thread-url> --comments 20       # the post plus its comments
 ```
+
+**Searching is the normal way in.** `reddit-search` finds the threads, then feed each URL
+to `reddit` to read it. About 220 tokens and a second for the search.
+
+Reddit likes to "correct" search terms — put a distinctive name in quotes. `--sort new`
+when recency matters, `--time month` to narrow.
+
+> **Do not reach for Playwright when a search returns nothing or fails.** A previous
+> attempt hand-rolled `curl` for search, got 403, concluded Reddit's search was blocked,
+> and spent seven browser calls on what one command does. The 403 came from the missing
+> browser User-Agent, which `bmo-reach` sets and a hand-rolled `curl` does not. Only
+> `search.json` is genuinely blocked; the HTML search answers fine.
+>
+> The general lesson: when a tool lacks a feature and you rebuild it by hand, a failure is
+> first a suspicion about your rebuild — not a finding about the world.
 
 Accepts `r/archlinux`, `archlinux`, or any reddit URL — www links are rewritten to
 old.reddit automatically. A subreddit gives you post titles and links; feed one of those

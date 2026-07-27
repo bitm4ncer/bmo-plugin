@@ -84,6 +84,48 @@ t("listing keeps post titles", posts[0]["title"], "FAQ - Read before posting")
 t("listing absolutises links", posts[0]["url"], "https://old.reddit.com/r/x/comments/1/faq/")
 t("listing deduplicates repeats", posts[1]["title"], "AUR registration reopened")
 
+# --- reddit search parsing ---
+# Markup copied from a real old.reddit /search response. Note the class is
+# "search-title may-blank", not a bare "search-title" — an earlier regex that
+# anchored on the closing quote matched nothing and made search look broken.
+search_html = '''
+<div class="contents">
+<div class=" search-result search-result-link has-thumbnail no-linkflair " data-fullname="t3_1uqo6yk">
+  <div><header class="search-result-header">
+    <a href="https://old.reddit.com/r/NTSradio/comments/1uqo6yk/i_made_a_radio_webapp/" class="search-title may-blank" >I made a radio webapp to listen to all your favorite community radios.</a>
+  </header>
+  <div class="search-result-meta">
+    <span class="search-score">144 points</span>
+    <time class="search-time" datetime="2026-07-08">19 days ago</time>
+    <a href="#" class="search-comments may-blank">51 comments</a>
+  </div>
+  <div class="search-result-body md-container">Built this over a few weekends.</div>
+  </div></div>
+<div class=" search-result search-result-link " data-fullname="t3_1muo6dn">
+  <div><header class="search-result-header">
+    <a href="https://old.reddit.com/r/tunein/comments/1muo6dn/best_alternative/" class="search-title may-blank" >Best alternative?</a>
+  </header>
+  <div class="search-result-meta">
+    <span class="search-score">12 points</span>
+    <time class="search-time">11 months ago</time>
+    <a href="#" class="search-comments may-blank">14 comments</a>
+  </div></div></div>
+</div>
+'''
+hits = reach.parse_reddit_search(search_html)
+t("search finds both hits", len(hits), 2)
+t("search extracts the title", hits[0]["title"],
+  "I made a radio webapp to listen to all your favorite community radios.")
+t("search extracts the score", hits[0]["score"], "144 points")
+t("search extracts the comment count", hits[0]["comments"], "51 comments")
+t("search extracts the age", hits[0]["when"], "19 days ago")
+t("search derives the subreddit from the url", hits[0]["subreddit"], "r/NTSradio")
+t("search keeps the thread url",
+  hits[0]["url"].endswith("/i_made_a_radio_webapp/"), True)
+t("search reads the second subreddit too", hits[1]["subreddit"], "r/tunein")
+t("search survives a hit with no body", hits[1]["snippet"], "")
+t("search on empty markup returns nothing", reach.parse_reddit_search("<html></html>"), [])
+
 # --- vtt parsing: auto-subs repeat lines across cues, dedup matters ---
 vtt = """WEBVTT
 Kind: captions

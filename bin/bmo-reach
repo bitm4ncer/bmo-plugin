@@ -133,6 +133,48 @@ def parse_reddit_listing(page):
     return posts
 
 
+def parse_reddit_search(page):
+    """Search hits from an old.reddit /search page.
+
+    Reddit's own JSON endpoints answer 403, but the HTML search page answers 200
+    — provided the request carries a browser User-Agent. Without one it is 403
+    too, which is exactly how this looked like "search is blocked" before.
+    """
+    hits = []
+    seen = set()
+    blocks = page.split("search-result search-result-link")[1:]
+    for block in blocks:
+        match = re.search(
+            r'<a href="([^"]+)"[^>]*class="search-title[^"]*"[^>]*>(.*?)</a>', block, re.S
+        )
+        if not match:
+            continue
+        url, title = match.group(1), _strip_tags(match.group(2))
+        if not title or url in seen:
+            continue
+        seen.add(url)
+
+        def grab(pattern, default=""):
+            found = re.search(pattern, block, re.S)
+            return _strip_tags(found.group(1)) if found else default
+
+        subreddit = ""
+        sub_match = re.search(r"/r/([A-Za-z0-9_]+)/comments/", url)
+        if sub_match:
+            subreddit = "r/" + sub_match.group(1)
+
+        hits.append({
+            "title": title,
+            "url": url,
+            "score": grab(r'<span class="search-score">(.*?)</span>'),
+            "when": grab(r'<time[^>]*>(.*?)</time>'),
+            "comments": grab(r'<a[^>]*class="search-comments[^"]*"[^>]*>(.*?)</a>'),
+            "subreddit": subreddit,
+            "snippet": grab(r'<div class="search-result-body[^"]*">(.*?)</div>'),
+        })
+    return hits
+
+
 def parse_vtt(vtt):
     """Flatten a WebVTT file into prose.
 
@@ -212,6 +254,55 @@ def find_ytdlp():
 # --------------------------------------------------------------------------- #
 # Verbs
 # --------------------------------------------------------------------------- #
+
+def cmd_reddit_search(args):
+    from urllib.parse import quote_plus
+
+    query = quote_plus(args.query)
+    if args.sub:
+        sub = args.sub.lstrip("/").removeprefix("r/")
+        url = (f"https://old.reddit.com/r/{sub}/search?q={query}&restrict_sr=1"
+               f"&sort={args.sort}&t={args.time}")
+    else:
+        url = f"https://old.reddit.com/search?q={query}&sort={args.sort}&t={args.time}"
+
+    try:
+        page = fetch(url)
+    except urllib.error.HTTPError as exc:
+        print(f"reddit search returned HTTP {exc.code}")
+        if exc.code == 403:
+            print("  403 here almost always means the request lost its browser User-Agent")
+        return 0
+    except Exception as exc:
+        print(f"could not reach reddit search: {str(exc)[:120]}")
+        return 0
+
+    hits = parse_reddit_search(page)
+    if not hits:
+        print(f"keine Treffer für {args.query!r}")
+        print("  Reddit korrigiert Suchbegriffe gern — \"in Anführungszeichen\" hilft.")
+        return 0
+
+    cap = CAP_FULL if args.full else CAP_REDDIT
+    lines = []
+    for hit in hits[: args.limit]:
+        head = " · ".join(p for p in (
+            hit["score"], hit["subreddit"], hit["comments"], hit["when"]) if p)
+        lines.append(f"• {hit['title']}")
+        if head:
+            lines.append(f"  {head}")
+        if hit["snippet"] and args.full:
+            snippet = hit["snippet"]
+            lines.append(f"  {snippet[:COMMENT_CHARS]}")
+        lines.append(f"  {hit['url']}")
+
+    body, truncated = clamp(lines, cap)
+    print(body)
+    if truncated or len(hits) > args.limit:
+        print(f"\n… {len(hits) - args.limit} weitere Treffer, --limit N für mehr. "
+              "Einen Thread lesen: bmo-reach reddit <url>")
+    return 0
+
 
 def cmd_reddit(args):
     url = normalize_reddit_url(args.target)
@@ -363,6 +454,18 @@ def main(argv=None):
     p_reddit.add_argument("--comments", type=int, default=15)
     p_reddit.add_argument("--full", action="store_true")
     p_reddit.set_defaults(func=cmd_reddit)
+
+    p_search = sub.add_parser(
+        "reddit-search", help="find reddit threads by keyword (no login, no API key)")
+    p_search.add_argument("query")
+    p_search.add_argument("--sub", help="restrict to one subreddit")
+    p_search.add_argument("--sort", default="relevance",
+                          choices=["relevance", "new", "top", "comments"])
+    p_search.add_argument("--time", default="all",
+                          choices=["all", "year", "month", "week", "day"])
+    p_search.add_argument("--limit", type=int, default=10)
+    p_search.add_argument("--full", action="store_true", help="include body snippets")
+    p_search.set_defaults(func=cmd_reddit_search)
 
     p_yt = sub.add_parser("youtube", help="transcript and/or comments for a video")
     p_yt.add_argument("url")
