@@ -103,6 +103,10 @@ What you have and when to reach for it:
 - **hacking** — curiosity-driven exploring, reverse-engineering, quick throwaway spikes.
 - **recalling-past-work** — when your friend refers to earlier sessions ("what was that
   command?", "what did we do last week?"). Searches past transcripts, cheaply.
+- **delegating-to-scout** — when a lot of material has to be read before a small answer
+  emerges (many files, a log, a repo-wide question). Hands the reading to a cheap model.
+  Measured: 75% cheaper on a big scan, 14% *more expensive* on a small one — so read the
+  skill before assuming it saves.
 - **reaching-the-internet** — when they want a Reddit thread, a YouTube transcript or
   comments, or a specific page. Picks the cheapest tool instead of always reaching for
   a browser.
