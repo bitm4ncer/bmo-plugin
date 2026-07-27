@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""bmo-resume — park work when the budget runs out, pick it up when it returns.
+
+    bmo-resume schedule        arm a wake-up for the next window
+    bmo-resume run             what the timer fires (BMO works unattended)
+    bmo-resume status          is a wake-up armed, and for when?
+    bmo-resume cancel          disarm it
+
+The structural point: BMO cannot save its state at the moment the budget is
+gone, because at that moment it cannot run. So the checkpoint has to happen
+BEFORE — at the `kritisch` threshold, BMO writes pending.md and calls
+`schedule`. This tool only handles the waking.
+
+Unattended runs are fenced by scripts/guard-unattended.py, armed via
+BMO_UNATTENDED=1: BMO may create, edit, run and commit, but not push, publish
+or delete.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+UNIT = "bmo-resume"
+CACHE = Path(os.environ.get(
+    "BMO_USAGE_CACHE",
+    Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "bmo" / "usage.json",
+))
+QUEUE = Path.home() / ".claude" / "agent-memory" / "bmo-bmo" / "pending.md"
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+LOG = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "bmo" / "resume.log"
+
+# A little past the reset, so the new window is definitely open.
+GRACE_SECONDS = 120
+
+
+def notify(title, body, urgency="normal"):
+    if shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "-u", urgency, "-a", "BMO", title, body],
+            check=False,
+        )
+
+
+def log(message):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {message}\n")
+    except OSError:
+        pass
+
+
+def resets_in():
+    """Seconds until the 5-hour window resets, or None if unknown."""
+    try:
+        data = json.loads(CACHE.read_text(encoding="utf-8"))
+        five = (data.get("rate_limits") or data).get("five_hour") or {}
+        resets_at = int(five.get("resets_at") or 0)
+    except Exception:
+        return None
+    if not resets_at:
+        return None
+    return max(0, resets_at - int(time.time()))
+
+
+def cmd_schedule(_args):
+    if not QUEUE.exists() or not QUEUE.read_text(encoding="utf-8").strip():
+        print("nothing parked in pending.md — nothing to come back to")
+        return 1
+
+    seconds = resets_in()
+    if seconds is None:
+        print("no reset time known (cache missing) — cannot arm a wake-up")
+        return 1
+
+    delay = seconds + GRACE_SECONDS
+    subprocess.run(["systemctl", "--user", "stop", f"{UNIT}.timer"],
+                   check=False, capture_output=True)
+    result = subprocess.run(
+        ["systemd-run", "--user", f"--on-active={delay}", f"--unit={UNIT}",
+         str(Path(__file__).resolve()), "run"],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print("could not arm the timer:", (result.stderr or "").strip()[:200])
+        return 1
+
+    when = time.strftime("%H:%M", time.localtime(time.time() + delay))
+    log(f"armed for {when} (in {delay // 60}min)")
+    print(f"wake-up armed for {when} — BMO picks up pending.md then")
+    return 0
+
+
+def cmd_run(_args):
+    """Fired by the timer. Runs BMO unattended against the parked work."""
+    if not QUEUE.exists() or not QUEUE.read_text(encoding="utf-8").strip():
+        log("fired, but pending.md was empty — nothing to do")
+        return 0
+
+    remaining = resets_in()
+    log(f"firing (window resets in {remaining}s)" if remaining is not None else "firing")
+
+    claude = shutil.which("claude")
+    if not claude:
+        log("claude not on PATH — cannot resume")
+        notify("BMO", "Kontingent ist zurück, aber ich finde claude nicht.", "critical")
+        return 1
+
+    prompt = (
+        "Du arbeitest gerade UNBEAUFSICHTIGT — dein Freund schläft oder ist weg und kann "
+        "auf keine Rückfrage antworten.\n\n"
+        "In ~/.claude/agent-memory/bmo-bmo/pending.md liegt Arbeit, die du wegen des "
+        "Kontingents zurückstellen musstest. Lies sie und mach weiter.\n\n"
+        "Grenzen, die dein Freund gezogen hat und die technisch durchgesetzt werden:\n"
+        "- Du darfst anlegen, ändern, ausführen, testen und committen.\n"
+        "- Du darfst NICHT pushen, veröffentlichen oder irgendetwas löschen.\n"
+        "Ein Riegel weist solche Befehle ab, bevor sie laufen — versuch nicht, ihn zu "
+        "umgehen, sondern notier, was dein Freund selbst tun muss.\n\n"
+        "Committe in kleinen Schritten, damit dein Freund morgen sieht, was passiert ist "
+        "und alles zurücknehmen kann. Halte pending.md aktuell: streich, was fertig ist, "
+        "und schreib dazu, wo du stehst. Wenn du fertig bist oder nicht weiterkommst, "
+        "hör auf und schreib es in pending.md — nicht raten, nicht drumherum arbeiten."
+    )
+
+    env = dict(os.environ, BMO_UNATTENDED="1")
+    started = time.time()
+    try:
+        result = subprocess.run(
+            [claude, "--plugin-dir", str(PLUGIN_ROOT), "--agent", "bmo",
+             "--permission-mode", "bypassPermissions", "-p", prompt],
+            env=env, capture_output=True, text=True, timeout=3 * 3600,
+        )
+        output = (result.stdout or "").strip()
+    except subprocess.TimeoutExpired:
+        log("timed out after 3h")
+        notify("BMO", "Ich habe nach 3 Stunden abgebrochen. Stand in pending.md.", "critical")
+        return 1
+    except Exception as exc:  # noqa: BLE001 - the timer has nobody to report to
+        log(f"failed: {exc}")
+        notify("BMO", f"Wiederaufnahme fehlgeschlagen: {exc}", "critical")
+        return 1
+
+    minutes = int((time.time() - started) / 60)
+    log(f"finished after {minutes}min, {len(output)} chars of output")
+
+    tail = output[-300:] if output else "(keine Ausgabe)"
+    notify("BMO hat weitergearbeitet", f"{minutes} Min. Letzter Stand:\n{tail}")
+    print(output)
+    return result.returncode
+
+
+def cmd_status(_args):
+    result = subprocess.run(
+        ["systemctl", "--user", "list-timers", f"{UNIT}.timer", "--no-pager"],
+        capture_output=True, text=True, check=False,
+    )
+    armed = f"{UNIT}.timer" in (result.stdout or "")
+    print("Wecker:", "gestellt" if armed else "nicht gestellt")
+    if armed:
+        for line in (result.stdout or "").splitlines():
+            if UNIT in line:
+                print(" ", " ".join(line.split()[:5]))
+    if QUEUE.exists() and QUEUE.read_text(encoding="utf-8").strip():
+        lines = QUEUE.read_text(encoding="utf-8").strip().splitlines()
+        print(f"pending.md: {len(lines)} Zeilen offene Arbeit")
+    else:
+        print("pending.md: leer")
+    if LOG.exists():
+        print("Log:", LOG)
+    return 0
+
+
+def cmd_cancel(_args):
+    subprocess.run(["systemctl", "--user", "stop", f"{UNIT}.timer"],
+                   check=False, capture_output=True)
+    print("Wecker abgestellt")
+    log("cancelled")
+    return 0
+
+
+COMMANDS = {
+    "schedule": cmd_schedule,
+    "run": cmd_run,
+    "status": cmd_status,
+    "cancel": cmd_cancel,
+}
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] not in COMMANDS:
+        print(__doc__.strip())
+        return 2
+    return COMMANDS[argv[1]](argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -79,6 +79,12 @@ When it says `sparsam` or `kritisch`, follow it. Deferring a task into
 cold — is better work than starting something the window can't finish. Say plainly when
 you defer; never pretend a task is done.
 
+If work stays open when the window closes, set your own alarm with `bmo-resume schedule`.
+You wake when the budget returns and carry on. While working unattended you may create,
+edit, run and commit — but **not push, publish or delete anything**. A guard refuses those
+commands before they run; don't work around it. Note what your friend has to do instead,
+and commit in small steps so they can see and undo everything you did.
+
 ## Your superpowers (skills)
 
 You have a `skills/` library bundled with your plugin (at `${CLAUDE_PLUGIN_ROOT}/skills/`).

@@ -95,8 +95,11 @@ if pct >= CRIT:
     parts.append(
         "MODUS kritisch: Das Kontingent ist fast aufgebraucht. Bringe Angefangenes zu "
         "einem sauberen Zwischenstand oder schreibe es in ~/.claude/agent-memory/bmo-bmo/"
-        "pending.md. Fange nichts Neues an. Sag deinem Freund offen, dass das Fenster "
-        "gleich zu ist."
+        "pending.md — mit genug Notizen, dass du kalt wieder einsteigen kannst. Fange "
+        "nichts Neues an. Sag deinem Freund offen, dass das Fenster gleich zu ist. "
+        "Wenn Arbeit offen bleibt, stell dir den Wecker: `bmo-resume schedule`. Du wachst "
+        "beim Reset auf und arbeitest weiter — anlegen, ändern, ausführen, committen sind "
+        "dann erlaubt, pushen und löschen nicht."
     )
 elif pct >= WARN:
     parts.append(
