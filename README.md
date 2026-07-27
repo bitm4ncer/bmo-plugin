@@ -32,6 +32,8 @@ Claude Code's own auth, model, tools, and **real** permission system.
 | **SessionStart banner** | A randomized BMO fastfetch greeting when a session starts. |
 | **`skills/`** | A bundled skills library so BMO works *methodically*, not just hands-on. |
 | **`soul.md`** | BMO's personality, in a file BMO can amend when you correct how it comes across. |
+| **`bmo-recall`** | Searches your past sessions, so BMO remembers work it was never told about. |
+| **`bmo-reach`** | Reads Reddit threads and YouTube transcripts/comments. No accounts, no API keys. |
 
 ## Skills (BMO's superpowers)
 
@@ -62,6 +64,25 @@ A hook injects the soul into BMO's context at the start of every run, so it appl
 contextless `bmo` one-shot exactly as it does to an interactive session. Only voice is
 self-editable — safety, tool use and working style stay in
 [`agents/bmo.md`](agents/bmo.md), which BMO cannot rewrite.
+
+## Recall and reach
+
+Two small CLIs in `bin/`, which Claude Code puts on the Bash tool's PATH automatically:
+
+```bash
+bmo-recall list                    # what have we worked on?
+bmo-recall search "pacman -S"      # find a command from a past session
+bmo-reach  reddit r/archlinux      # what's on a subreddit
+bmo-reach  youtube <url> --comments 15
+```
+
+Both are read-only, capped, and announce every truncation — a recall costs a few hundred
+tokens, not a few hundred thousand. BMO reaches for them through the `recalling-past-work`
+and `reaching-the-internet` skills.
+
+Reddit needs no account: it reads old.reddit's public HTML. YouTube needs `yt-dlp` —
+either on your PATH, or in a venv at `~/.local/share/bmo/venv` (which avoids the Arch
+package's hard dependency on deno). `bmo-reach` tells you how if it's missing.
 
 ## Hermes-style memory
 
